@@ -1,7 +1,9 @@
-import { existsSync, statSync, createWriteStream, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, parse as parsePath } from 'node:path';
 import { simpleParser } from 'mailparser';
 import { streamMessages } from './parser.js';
+import { shouldSkip } from './filter.js';
+import { safeWriteStream } from './streamUtils.js';
 
 export function defaultAttachmentsDir(outputPath) {
   const { dir, name } = parsePath(outputPath);
@@ -14,6 +16,7 @@ export async function convertMbox({
   format = 'jsonl',
   full = false,
   attachmentsDir = null,
+  filter = null,
   signal,
   onStart = () => {},
   onProgress = () => {},
@@ -21,6 +24,10 @@ export async function convertMbox({
   if (!input) throw new Error('input path required');
   if (!output) throw new Error('output path required');
   if (!existsSync(input)) throw new Error(`input not found: ${input}`);
+  if (!statSync(input).isFile()) throw new Error(`input is not a file: ${input}`);
+  if (existsSync(output) && statSync(output).isDirectory()) {
+    throw new Error(`output path is a directory, expected a file: ${output}`);
+  }
 
   const totalSize = statSync(input).size;
   const useJson = format === 'jsonl' || format === 'json';
@@ -29,17 +36,19 @@ export async function convertMbox({
   mkdirSync(dirname(output), { recursive: true });
   if (saveAttachments) mkdirSync(attachmentsDir, { recursive: true });
 
-  const writeStream = createWriteStream(output);
-  const writeChunk = (chunk) => new Promise((resolve, reject) => {
-    if (writeStream.write(chunk)) return resolve();
-    writeStream.once('drain', resolve);
-    writeStream.once('error', reject);
-  });
+  const { writeChunk, end: closeStream } = safeWriteStream(output);
 
   let count = 0;
   let errors = 0;
+  let skipped = 0;
   let cancelled = false;
   let lastTick = 0;
+  const filterActive = !!(filter && (
+    filter.marketing ||
+    filter.notifications ||
+    filter.subjectPatterns?.length ||
+    filter.keepFromEmails?.length
+  ));
 
   onStart({ totalSize });
 
@@ -48,41 +57,62 @@ export async function convertMbox({
       if (signal?.aborted) { cancelled = true; break; }
 
       let record;
+      let skipThis = false;
       try {
         const parsed = await simpleParser(raw, { skipHtmlToText: false });
-        const idx = count + 1;
-        const savedAttachments = saveAttachments
-          ? writeAttachments(parsed.attachments || [], attachmentsDir, idx, output)
-          : null;
-        record = full
-          ? buildFullRecord(parsed, savedAttachments)
-          : buildMinimalRecord(parsed, savedAttachments);
+
+        if (filterActive) {
+          const reason = shouldSkip(
+            {
+              from: parsed.from,
+              subject: parsed.subject,
+              body: parsed.text,
+              headerLines: parsed.headerLines,
+            },
+            filter,
+          );
+          if (reason) {
+            skipped++;
+            skipThis = true;
+          }
+        }
+
+        if (!skipThis) {
+          // Index by emitted message position, not raw position, so attachment
+          // folders stay aligned with records that actually appear in output.
+          const idx = count + 1;
+          const savedAttachments = saveAttachments
+            ? writeAttachments(parsed.attachments || [], attachmentsDir, idx, output)
+            : null;
+          record = full
+            ? buildFullRecord(parsed, savedAttachments)
+            : buildMinimalRecord(parsed, savedAttachments);
+        }
       } catch (err) {
         errors++;
         record = { error: `parse failed: ${err.message}` };
       }
 
-      const chunk = useJson
-        ? JSON.stringify(record) + '\n'
-        : formatAsText(record);
-
-      await writeChunk(chunk);
-      count++;
+      if (!skipThis) {
+        const chunk = useJson
+          ? JSON.stringify(record) + '\n'
+          : formatAsText(record);
+        await writeChunk(chunk);
+        count++;
+      }
 
       const now = Date.now();
       if (now - lastTick > 250) {
-        onProgress({ count, errors, bytesRead, totalSize });
+        onProgress({ count, errors, skipped, bytesRead, totalSize });
         lastTick = now;
       }
     }
   } finally {
-    await new Promise((resolve, reject) => {
-      writeStream.end((err) => (err ? reject(err) : resolve()));
-    });
+    await closeStream();
   }
 
-  onProgress({ count, errors, bytesRead: totalSize, totalSize });
-  return { count, errors, cancelled };
+  onProgress({ count, errors, skipped, bytesRead: totalSize, totalSize });
+  return { count, errors, skipped, cancelled };
 }
 
 function writeAttachments(attachments, attachmentsDir, msgIndex, outputPath) {
@@ -182,7 +212,7 @@ function buildFullRecord(p, savedAttachments) {
   };
 }
 
-function formatAsText(record) {
+export function formatAsText(record) {
   const lines = [];
   for (const [key, value] of Object.entries(record)) {
     if (key === 'body' || key === 'html' || key === 'headers' || key === 'attachments') continue;

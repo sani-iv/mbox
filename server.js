@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { convertMbox, defaultAttachmentsDir } from './convert.js';
+import { convertTextToJson, filterFile } from './pipeline.js';
+import { splitFile } from './splitter.js';
+import { parseFilterFlags } from './filter.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -22,20 +25,23 @@ fastify.get('/api/info', async (request, reply) => {
   return { size: stats.size };
 });
 
-fastify.get('/api/convert', async (request, reply) => {
-  const { input, output, format = 'jsonl', full = 'false', attachments = 'false' } = request.query;
-
+function startSse(reply) {
   reply.raw.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
-
-  const send = (event, data) => {
+  return (event, data) => {
     reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
+}
 
+fastify.get('/api/convert', async (request, reply) => {
+  const { input, output, format = 'jsonl', full = 'false', attachments = 'false' } = request.query;
+  const filter = parseFilterFlags(request.query);
+
+  const send = startSse(reply);
   const controller = new AbortController();
   request.raw.on('close', () => controller.abort());
 
@@ -50,11 +56,87 @@ fastify.get('/api/convert', async (request, reply) => {
       format,
       full: full === 'true',
       attachmentsDir,
+      filter,
       signal: controller.signal,
       onStart: (d) => send('start', { ...d, attachmentsDir }),
       onProgress: (d) => send('progress', d),
     });
 
+    send('done', result);
+  } catch (err) {
+    send('error', { message: err.message });
+  } finally {
+    reply.raw.end();
+  }
+});
+
+fastify.get('/api/txt-to-json', async (request, reply) => {
+  const { input, output, format = 'jsonl' } = request.query;
+
+  const send = startSse(reply);
+  const controller = new AbortController();
+  request.raw.on('close', () => controller.abort());
+
+  try {
+    const result = await convertTextToJson({
+      input,
+      output,
+      format,
+      signal: controller.signal,
+      onStart: (d) => send('start', d),
+      onProgress: (d) => send('progress', d),
+    });
+    send('done', result);
+  } catch (err) {
+    send('error', { message: err.message });
+  } finally {
+    reply.raw.end();
+  }
+});
+
+fastify.get('/api/filter', async (request, reply) => {
+  const { input, output } = request.query;
+  const filter = parseFilterFlags(request.query);
+
+  const send = startSse(reply);
+  const controller = new AbortController();
+  request.raw.on('close', () => controller.abort());
+
+  try {
+    const result = await filterFile({
+      input,
+      output,
+      filter,
+      signal: controller.signal,
+      onStart: (d) => send('start', d),
+      onProgress: (d) => send('progress', d),
+    });
+    send('done', result);
+  } catch (err) {
+    send('error', { message: err.message });
+  } finally {
+    reply.raw.end();
+  }
+});
+
+fastify.get('/api/split', async (request, reply) => {
+  const { input, output, chunkMB } = request.query;
+  const mb = Number(chunkMB);
+  const chunkBytes = Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : 0;
+
+  const send = startSse(reply);
+  const controller = new AbortController();
+  request.raw.on('close', () => controller.abort());
+
+  try {
+    const result = await splitFile({
+      input,
+      output,
+      chunkBytes,
+      signal: controller.signal,
+      onStart: (d) => send('start', d),
+      onProgress: (d) => send('progress', d),
+    });
     send('done', result);
   } catch (err) {
     send('error', { message: err.message });

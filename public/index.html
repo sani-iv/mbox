@@ -54,13 +54,38 @@
       font-size: 14px;
       margin: 0 0 28px;
     }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      font: inherit;
+      font-size: 14px;
+      padding: 10px 16px;
+      background: transparent;
+      color: var(--muted);
+      border: 0;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      margin: 0;
+      border-radius: 0;
+    }
+    .tab:hover { color: var(--text); }
+    .tab[aria-selected="true"] {
+      color: var(--text);
+      border-bottom-color: var(--accent);
+    }
     .panel {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-top: 0;
+      border-radius: 0 0 12px 12px;
       padding: 24px;
     }
     form { display: grid; gap: 16px; }
+    form[hidden] { display: none; }
     label {
       display: grid;
       gap: 6px;
@@ -93,6 +118,13 @@
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 8px;
+    }
+    .options-title {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 2px;
     }
     button {
       font: inherit;
@@ -132,16 +164,22 @@
     .info.error { color: var(--error); }
     .info.success { color: var(--success); }
     .hint { color: var(--muted); font-size: 12px; }
-    code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
   </style>
 </head>
 <body>
   <main>
     <h1>mbox converter</h1>
-    <p class="subtitle">Stream-convert an mbox file to JSON Lines or plain text. Runs locally.</p>
+    <p class="subtitle">Convert, transform, and filter mail archives. Runs locally.</p>
+
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="convert" aria-selected="true">Convert</button>
+      <button class="tab" role="tab" data-tab="txt2json" aria-selected="false">Txt → JSON</button>
+      <button class="tab" role="tab" data-tab="filter" aria-selected="false">Filter</button>
+      <button class="tab" role="tab" data-tab="split" aria-selected="false">Split</button>
+    </div>
 
     <div class="panel">
-      <form id="form">
+      <form id="form-convert" data-endpoint="/api/convert" data-job="convert">
         <label>
           Input mbox path
           <input name="input" type="text" required placeholder="/Users/you/archive.mbox" autocomplete="off" spellcheck="false" />
@@ -173,9 +211,108 @@
           </label>
         </div>
 
+        <div class="options">
+          <div class="options-title">Skip during conversion</div>
+          <label class="checkbox">
+            <input type="checkbox" name="skipMarketing" />
+            Marketing / bulk mail (List-Unsubscribe, Precedence, body unsubscribe link)
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="skipNotifications" />
+            Automated notifications (Auto-Submitted, noreply senders)
+          </label>
+          <label>
+            Skip if subject contains
+            <input name="skipSubjects" type="text" placeholder="account activation, verify, password reset" autocomplete="off" spellcheck="false" />
+          </label>
+        </div>
+
         <div class="actions">
-          <button type="submit" id="submit">Convert</button>
-          <button type="button" id="cancel" class="danger" hidden>Cancel</button>
+          <button type="submit">Convert</button>
+          <button type="button" class="danger cancel" hidden>Cancel</button>
+        </div>
+      </form>
+
+      <form id="form-txt2json" data-endpoint="/api/txt-to-json" data-job="txt2json" hidden>
+        <p class="hint">Reverse a previously generated <code>.txt</code> export back into JSON. Lossy: only the visible header fields, body, and attachment filenames survive — full headers, HTML, and attachment metadata are not in the txt file.</p>
+        <label>
+          Input txt path
+          <input name="input" type="text" required placeholder="/Users/you/archive.txt" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>
+          Output path
+          <input name="output" type="text" required placeholder="/Users/you/archive.jsonl" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="row">
+          <label>
+            Format
+            <select name="format">
+              <option value="jsonl">JSON Lines (.jsonl)</option>
+              <option value="json">JSON array (.json)</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit">Convert</button>
+          <button type="button" class="danger cancel" hidden>Cancel</button>
+        </div>
+      </form>
+
+      <form id="form-filter" data-endpoint="/api/filter" data-job="filter" hidden>
+        <p class="hint">Apply filters to an existing <code>.txt</code>, <code>.jsonl</code>, or <code>.json</code> file. Output keeps the same format as the input. Filtering is more accurate on full-mode JSONL, where the original headers are still present.</p>
+        <label>
+          Input path
+          <input name="input" type="text" required placeholder="/Users/you/archive.jsonl" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>
+          Output path
+          <input name="output" type="text" required placeholder="/Users/you/archive.cleaned.jsonl" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="options">
+          <div class="options-title">Skip rules</div>
+          <label class="checkbox">
+            <input type="checkbox" name="skipMarketing" checked />
+            Marketing / bulk mail
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="skipNotifications" checked />
+            Automated notifications
+          </label>
+          <label>
+            Skip if subject contains
+            <input name="skipSubjects" type="text" placeholder="account activation, verify, password reset" autocomplete="off" spellcheck="false" />
+          </label>
+          <label>
+            Keep only messages from
+            <input name="keepFrom" type="text" placeholder="you@example.com" autocomplete="off" spellcheck="false" />
+            <span class="hint">Substring match against From email. Comma-separate multiple addresses or aliases. Leave blank to keep all senders.</span>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit">Filter</button>
+          <button type="button" class="danger cancel" hidden>Cancel</button>
+        </div>
+      </form>
+
+      <form id="form-split" data-endpoint="/api/split" data-job="split" hidden>
+        <p class="hint">Split a <code>.txt</code>, <code>.jsonl</code>, or <code>.json</code> file into smaller chunks at record boundaries (no record gets cut in half). Output files are named <code>&lt;name&gt;.001.ext</code>, <code>.002.ext</code>, etc., next to the path you provide.</p>
+        <label>
+          Input path
+          <input name="input" type="text" required placeholder="/Users/you/archive.jsonl" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>
+          Output path prefix
+          <input name="output" type="text" required placeholder="/Users/you/archive-split.jsonl" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="row">
+          <label>
+            Chunk size (MB)
+            <input name="chunkMB" type="text" inputmode="decimal" value="25" autocomplete="off" spellcheck="false" />
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit">Split</button>
+          <button type="button" class="danger cancel" hidden>Cancel</button>
         </div>
       </form>
 
@@ -187,46 +324,83 @@
   </main>
 
   <script>
-    const form = document.getElementById('form');
-    const submitBtn = document.getElementById('submit');
-    const cancelBtn = document.getElementById('cancel');
+    const tabs = document.querySelectorAll('.tab');
+    const forms = {
+      convert: document.getElementById('form-convert'),
+      txt2json: document.getElementById('form-txt2json'),
+      filter: document.getElementById('form-filter'),
+      split: document.getElementById('form-split'),
+    };
     const statusEl = document.getElementById('status');
     const progress = document.getElementById('progress');
     const info = document.getElementById('info');
+
     let es = null;
     let cancelling = false;
+    let activeForm = null;
 
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
+    tabs.forEach((t) => {
+      t.addEventListener('click', () => switchTab(t.dataset.tab));
+    });
+
+    function switchTab(name) {
+      tabs.forEach((t) => t.setAttribute('aria-selected', t.dataset.tab === name ? 'true' : 'false'));
+      Object.entries(forms).forEach(([k, f]) => { f.hidden = k !== name; });
+      // Hide status when switching tabs so stale info from a prior job doesn't confuse.
+      if (!es) statusEl.hidden = true;
+    }
+
+    Object.values(forms).forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        startJob(form);
+      });
+      form.querySelector('.cancel').addEventListener('click', () => cancelJob());
+    });
+
+    function startJob(form) {
       if (es) es.close();
       cancelling = false;
+      activeForm = form;
 
       const data = new FormData(form);
-      const params = new URLSearchParams({
-        input: data.get('input').trim(),
-        output: data.get('output').trim(),
-        format: data.get('format'),
-        full: data.get('full') ? 'true' : 'false',
-        attachments: data.get('attachments') ? 'true' : 'false',
+      const params = new URLSearchParams();
+      for (const [k, v] of data.entries()) {
+        // Checkboxes only appear in FormData when checked; convert to "true".
+        params.set(k, typeof v === 'string' ? v.trim() : v);
+      }
+      // Normalize all known boolean params so the backend always sees true/false.
+      ['full', 'attachments', 'skipMarketing', 'skipNotifications'].forEach((key) => {
+        if (form.elements[key] && form.elements[key].type === 'checkbox') {
+          params.set(key, form.elements[key].checked ? 'true' : 'false');
+        }
       });
 
       statusEl.hidden = false;
       info.className = 'info';
       info.textContent = 'Starting…';
       progress.value = 0;
+
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const cancelBtn = form.querySelector('.cancel');
       submitBtn.disabled = true;
       cancelBtn.hidden = false;
       cancelBtn.disabled = false;
 
-      es = new EventSource('/api/convert?' + params);
+      const job = form.dataset.job;
+      const endpoint = form.dataset.endpoint;
+      es = new EventSource(endpoint + '?' + params);
       const t0 = Date.now();
       let totalSize = 0;
 
       es.addEventListener('start', (ev) => {
         const d = JSON.parse(ev.data);
         totalSize = d.totalSize;
-        const note = d.attachmentsDir ? ` • attachments → ${d.attachmentsDir}` : '';
-        info.textContent = `0 messages • 0 / ${formatBytes(totalSize)}${note}`;
+        let note = '';
+        if (d.attachmentsDir) note = ` • attachments → ${d.attachmentsDir}`;
+        else if (d.inputFormat) note = ` • detected ${d.inputFormat}`;
+        else if (d.format) note = ` • ${d.format} • chunks ≤ ${formatBytes(d.chunkBytes)}`;
+        info.textContent = `0 records • 0 / ${formatBytes(totalSize)}${note}`;
       });
 
       es.addEventListener('progress', (ev) => {
@@ -236,29 +410,24 @@
         const elapsed = (Date.now() - t0) / 1000;
         const rate = elapsed > 0 ? d.bytesRead / elapsed : 0;
         const remaining = d.totalSize > d.bytesRead ? (d.totalSize - d.bytesRead) / Math.max(rate, 1) : 0;
-        info.textContent =
-          `${d.count.toLocaleString()} messages • ` +
-          `${formatBytes(d.bytesRead)} / ${formatBytes(d.totalSize)} • ` +
-          `${formatBytes(rate)}/s • ETA ${formatTime(remaining)}` +
-          (d.errors ? ` • ${d.errors} parse errors` : '');
+        info.textContent = formatProgress(job, d) +
+          ` • ${formatBytes(d.bytesRead)} / ${formatBytes(d.totalSize)}` +
+          ` • ${formatBytes(rate)}/s • ETA ${formatTime(remaining)}`;
       });
 
       es.addEventListener('done', (ev) => {
         const d = JSON.parse(ev.data);
         progress.value = 100;
         info.className = 'info success';
-        info.textContent =
-          (d.cancelled ? 'Cancelled. ' : 'Done. ') +
-          `${d.count.toLocaleString()} messages converted` +
-          (d.errors ? ` (${d.errors} parse errors)` : '') + '.';
-        finish();
+        info.textContent = (d.cancelled ? 'Cancelled. ' : 'Done. ') + formatDone(job, d);
+        finishJob();
       });
 
       es.addEventListener('error', (ev) => {
         if (cancelling) {
           info.className = 'info';
           info.textContent = 'Cancelled.';
-          finish();
+          finishJob();
           return;
         }
         info.className = 'info error';
@@ -268,13 +437,14 @@
         } catch {
           info.textContent = 'Connection error.';
         }
-        finish();
+        finishJob();
       });
-    });
+    }
 
-    cancelBtn.addEventListener('click', () => {
+    function cancelJob() {
       if (!es) return;
       cancelling = true;
+      const cancelBtn = activeForm.querySelector('.cancel');
       cancelBtn.disabled = true;
       info.className = 'info';
       info.textContent = 'Cancelling…';
@@ -284,17 +454,46 @@
       setTimeout(() => {
         if (cancelling) {
           info.textContent = 'Cancelled.';
-          finish();
+          finishJob();
         }
       }, 300);
-    });
+    }
 
-    function finish() {
+    function finishJob() {
       if (es) { es.close(); es = null; }
-      submitBtn.disabled = false;
-      cancelBtn.hidden = true;
-      cancelBtn.disabled = false;
+      if (activeForm) {
+        activeForm.querySelector('button[type="submit"]').disabled = false;
+        const cancelBtn = activeForm.querySelector('.cancel');
+        cancelBtn.hidden = true;
+        cancelBtn.disabled = false;
+      }
       cancelling = false;
+    }
+
+    function formatProgress(job, d) {
+      if (job === 'filter') {
+        return `${(d.kept ?? 0).toLocaleString()} kept • ${(d.skipped ?? 0).toLocaleString()} skipped`;
+      }
+      if (job === 'split') {
+        return `${(d.totalRecords ?? 0).toLocaleString()} records • ${(d.chunks ?? 0).toLocaleString()} chunks • current ${formatBytes(d.currentChunkBytes ?? 0)}`;
+      }
+      const skipped = d.skipped ? ` • ${d.skipped.toLocaleString()} skipped` : '';
+      const errs = d.errors ? ` • ${d.errors} parse errors` : '';
+      return `${(d.count ?? 0).toLocaleString()} records${skipped}${errs}`;
+    }
+
+    function formatDone(job, d) {
+      if (job === 'filter') {
+        return `${(d.kept ?? 0).toLocaleString()} kept, ${(d.skipped ?? 0).toLocaleString()} skipped.`;
+      }
+      if (job === 'split') {
+        const list = (d.files || []).map((f) => f.split('/').pop()).join(', ');
+        return `${(d.records ?? 0).toLocaleString()} records into ${(d.chunks ?? 0).toLocaleString()} chunks: ${list}.`;
+      }
+      const parts = [`${(d.count ?? 0).toLocaleString()} records converted`];
+      if (d.skipped) parts.push(`${d.skipped.toLocaleString()} skipped`);
+      if (d.errors) parts.push(`${d.errors} parse errors`);
+      return parts.join(', ') + '.';
     }
 
     function formatBytes(n) {
