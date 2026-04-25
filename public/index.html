@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mbox converter</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f1115;
+      --panel: #181b22;
+      --border: #2a2f3a;
+      --text: #e6e8ec;
+      --muted: #9aa3b2;
+      --accent: #4f8cff;
+      --accent-hover: #6fa0ff;
+      --danger: #d9534f;
+      --danger-hover: #e3625e;
+      --error: #ff6b6b;
+      --success: #4ade80;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f7f8fa;
+        --panel: #ffffff;
+        --border: #e3e6ec;
+        --text: #1a1d23;
+        --muted: #6b7280;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 48px 24px;
+    }
+    main {
+      width: 100%;
+      max-width: 640px;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 600;
+      margin: 0 0 4px;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 14px;
+      margin: 0 0 28px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+    }
+    form { display: grid; gap: 16px; }
+    label {
+      display: grid;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    input[type="text"], select {
+      font: inherit;
+      font-size: 14px;
+      padding: 10px 12px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      outline: none;
+    }
+    input[type="text"]:focus, select:focus { border-color: var(--accent); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .checkbox {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text);
+      font-size: 14px;
+    }
+    .options {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    button {
+      font: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      padding: 11px 16px;
+      background: var(--accent);
+      color: white;
+      border: 0;
+      border-radius: 8px;
+      cursor: pointer;
+      margin-top: 4px;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.danger { background: var(--danger); }
+    button.danger:hover:not(:disabled) { background: var(--danger-hover); }
+    .actions { display: flex; gap: 8px; }
+    .actions button { flex: 1; }
+    #status { margin-top: 24px; }
+    #status[hidden] { display: none; }
+    progress {
+      width: 100%;
+      height: 8px;
+      border: 0;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    progress::-webkit-progress-bar { background: var(--border); }
+    progress::-webkit-progress-value { background: var(--accent); }
+    .info {
+      margin-top: 12px;
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .info.error { color: var(--error); }
+    .info.success { color: var(--success); }
+    .hint { color: var(--muted); font-size: 12px; }
+    code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>mbox converter</h1>
+    <p class="subtitle">Stream-convert an mbox file to JSON Lines or plain text. Runs locally.</p>
+
+    <div class="panel">
+      <form id="form">
+        <label>
+          Input mbox path
+          <input name="input" type="text" required placeholder="/Users/you/archive.mbox" autocomplete="off" spellcheck="false" />
+        </label>
+
+        <label>
+          Output path
+          <input name="output" type="text" required placeholder="/Users/you/archive.jsonl" autocomplete="off" spellcheck="false" />
+        </label>
+
+        <div class="row">
+          <label>
+            Format
+            <select name="format">
+              <option value="jsonl">JSON Lines (.jsonl)</option>
+              <option value="text">Plain text (.txt)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="options">
+          <label class="checkbox">
+            <input type="checkbox" name="full" />
+            Extract all available metadata
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="attachments" />
+            Save attachments to a sidecar folder
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="submit" id="submit">Convert</button>
+          <button type="button" id="cancel" class="danger" hidden>Cancel</button>
+        </div>
+      </form>
+
+      <section id="status" hidden>
+        <progress id="progress" value="0" max="100"></progress>
+        <div class="info" id="info"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const form = document.getElementById('form');
+    const submitBtn = document.getElementById('submit');
+    const cancelBtn = document.getElementById('cancel');
+    const statusEl = document.getElementById('status');
+    const progress = document.getElementById('progress');
+    const info = document.getElementById('info');
+    let es = null;
+    let cancelling = false;
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (es) es.close();
+      cancelling = false;
+
+      const data = new FormData(form);
+      const params = new URLSearchParams({
+        input: data.get('input').trim(),
+        output: data.get('output').trim(),
+        format: data.get('format'),
+        full: data.get('full') ? 'true' : 'false',
+        attachments: data.get('attachments') ? 'true' : 'false',
+      });
+
+      statusEl.hidden = false;
+      info.className = 'info';
+      info.textContent = 'Starting…';
+      progress.value = 0;
+      submitBtn.disabled = true;
+      cancelBtn.hidden = false;
+      cancelBtn.disabled = false;
+
+      es = new EventSource('/api/convert?' + params);
+      const t0 = Date.now();
+      let totalSize = 0;
+
+      es.addEventListener('start', (ev) => {
+        const d = JSON.parse(ev.data);
+        totalSize = d.totalSize;
+        const note = d.attachmentsDir ? ` • attachments → ${d.attachmentsDir}` : '';
+        info.textContent = `0 messages • 0 / ${formatBytes(totalSize)}${note}`;
+      });
+
+      es.addEventListener('progress', (ev) => {
+        const d = JSON.parse(ev.data);
+        const pct = d.totalSize ? Math.min(100, (d.bytesRead / d.totalSize) * 100) : 0;
+        progress.value = pct;
+        const elapsed = (Date.now() - t0) / 1000;
+        const rate = elapsed > 0 ? d.bytesRead / elapsed : 0;
+        const remaining = d.totalSize > d.bytesRead ? (d.totalSize - d.bytesRead) / Math.max(rate, 1) : 0;
+        info.textContent =
+          `${d.count.toLocaleString()} messages • ` +
+          `${formatBytes(d.bytesRead)} / ${formatBytes(d.totalSize)} • ` +
+          `${formatBytes(rate)}/s • ETA ${formatTime(remaining)}` +
+          (d.errors ? ` • ${d.errors} parse errors` : '');
+      });
+
+      es.addEventListener('done', (ev) => {
+        const d = JSON.parse(ev.data);
+        progress.value = 100;
+        info.className = 'info success';
+        info.textContent =
+          (d.cancelled ? 'Cancelled. ' : 'Done. ') +
+          `${d.count.toLocaleString()} messages converted` +
+          (d.errors ? ` (${d.errors} parse errors)` : '') + '.';
+        finish();
+      });
+
+      es.addEventListener('error', (ev) => {
+        if (cancelling) {
+          info.className = 'info';
+          info.textContent = 'Cancelled.';
+          finish();
+          return;
+        }
+        info.className = 'info error';
+        try {
+          const d = JSON.parse(ev.data);
+          info.textContent = 'Error: ' + d.message;
+        } catch {
+          info.textContent = 'Connection error.';
+        }
+        finish();
+      });
+    });
+
+    cancelBtn.addEventListener('click', () => {
+      if (!es) return;
+      cancelling = true;
+      cancelBtn.disabled = true;
+      info.className = 'info';
+      info.textContent = 'Cancelling…';
+      es.close();
+      // Server detects the closed connection and stops on its next loop iteration.
+      // EventSource won't fire 'done' after we close, so finalize from the client side.
+      setTimeout(() => {
+        if (cancelling) {
+          info.textContent = 'Cancelled.';
+          finish();
+        }
+      }, 300);
+    });
+
+    function finish() {
+      if (es) { es.close(); es = null; }
+      submitBtn.disabled = false;
+      cancelBtn.hidden = true;
+      cancelBtn.disabled = false;
+      cancelling = false;
+    }
+
+    function formatBytes(n) {
+      if (!n || !isFinite(n)) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return `${n.toFixed(i ? 2 : 0)} ${u[i]}`;
+    }
+
+    function formatTime(s) {
+      if (!s || !isFinite(s) || s <= 0) return '—';
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = Math.floor(s % 60);
+      if (h) return `${h}h ${m}m`;
+      if (m) return `${m}m ${sec}s`;
+      return `${sec}s`;
+    }
+  </script>
+</body>
+</html>
